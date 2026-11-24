@@ -37,20 +37,35 @@ OpenSSH 10 creates agent sockets under `~/.ssh/agent/`. Start an agent with
 
 ## git over SSH
 
-`kpsecret-ssh <entry> <attachment> <ssh args...>` is meant for `core.sshCommand`. For each
-connection it starts a throwaway `ssh-agent` and loads the key (you get one master-password
-prompt). It then runs `ssh`, and kills the agent when ssh exits. Nothing persists between
-pushes. Scope it to GitHub remotes with a conditional include:
+`kpsecret-ssh` is meant for `core.sshCommand`. For each connection it starts a throwaway
+`ssh-agent` and loads the key (you get one master-password prompt). It then runs `ssh`, and
+kills the agent when ssh exits. Nothing persists between pushes.
+
+`core.sshCommand` applies to the whole repo, not to one remote, so repos with both a GitHub
+and a GitLab remote need the key chosen by host. `--by-host` asks `ssh -G` for the destination's
+real hostname (aliases from `~/.ssh/config` resolve) and looks it up in the host map. Hosts
+that aren't in the map run plain `ssh` with no prompt, so it's safe to set globally:
 
 ```ini
 # ~/.gitconfig
-[includeIf "hasconfig:remote.*.url:git@github.com:*/**"]
-   path = ~/.config/git/github-kpsecret.inc
-
-# ~/.config/git/github-kpsecret.inc
 [core]
-   sshCommand = kpsecret-ssh ssh/github id_ed25519
+   sshCommand = kpsecret-ssh --by-host
+[ssh]
+   variant = ssh
 ```
+
+```
+# ~/.config/kpsecret/ssh-hosts  (or $KPSECRET_SSH_MAP): hostname entry attachment
+github.com   ssh/github   id_ed25519
+gitlab.com   ssh/gitlab   id_ed25519
+```
+
+`ssh.variant = ssh` matters. Without it, git doesn't recognize the command name and first runs
+it with `-G` to check whether it's OpenSSH. The wrapper passes that probe straight to ssh, but
+setting the variant skips the extra process. Entry and attachment names in the map can't
+contain spaces.
+
+To use a fixed key, `kpsecret-ssh <entry> <attachment>` works without a map.
 
 Without a terminal (for example a background fetch), the prompt fails fast instead of hanging.
 
