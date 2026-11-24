@@ -1,0 +1,13 @@
+{
+  "name": "kpsecret",
+  "version": "0.1.0",
+  "description": "Read secrets and SSH keys from a KeePassXC database in shell scripts",
+  "private": true,
+  "scripts": {
+    "lint": "shellcheck -s sh bin/kpsecret bin/kpsecret-askpass bin/kpsecret-ssh",
+    "test": "npm run lint && bats test/"
+  },
+  "devDependencies": {
+    "bats": "1.13.0"
+  }
+}
