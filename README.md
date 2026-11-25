@@ -1,8 +1,12 @@
 # kpsecret
 
-Use secrets and SSH keys from a KeePassXC database in Termux: in scripts, for `ssh`, `scp`,
-`sftp`, `rsync`, `mosh`, and git over SSH. You type the master password on every use. There
-is no unlock cache or daemon, and private keys never touch disk unencrypted.
+Use secrets and SSH keys from a KeePassXC (KDBX) database on the command line: in scripts,
+for `ssh`, `scp`, `sftp`, `rsync` and `mosh`, and for git over SSH. You type the master
+password on every use. There is no unlock cache or daemon, and private keys never touch
+disk unencrypted.
+
+kpsecret is plain POSIX `sh` and runs on Linux and on Android under Termux. `install.sh`
+detects the platform and uses its package manager.
 
 | Program                 | Purpose                                                          |
 |-------------------------|------------------------------------------------------------------|
@@ -10,11 +14,12 @@ is no unlock cache or daemon, and private keys never touch disk unencrypted.
 | `kpsecret-ssh`          | ssh wrapper: throwaway agent, key from the vault, then real ssh  |
 | `kpsecret-ssh-by-host`  | `kpsecret-ssh --by-host` for tools that take a bare program (`scp -S`) |
 | `kpsecret-askpass`      | internal one-shot helper that hands the key passphrase to ssh-add |
+| `install.sh`            | links the programs, adds shell aliases, configures git           |
 
 Contents:
-1. [What to back up](#1-what-to-back-up)
-2. [Setup from scratch](#2-setup-from-scratch)
-3. [Creating a new database](#3-creating-a-new-database)
+1. [Quick start](#1-quick-start)
+2. [Installing](#2-installing)
+3. [The database: create, back up, restore](#3-the-database-create-back-up-restore)
 4. [Daily use](#4-daily-use)
 5. [The vault layout and host map](#5-the-vault-layout-and-host-map)
 6. [Adding a server](#6-adding-a-server)
@@ -24,171 +29,134 @@ Contents:
 10. [Troubleshooting](#10-troubleshooting)
 11. [Reference](#11-reference)
 12. [Tests](#12-tests)
+13. [License](#13-license)
 
-## 1. What to back up
+## 1. Quick start
 
-You can rebuild everything in this README from the repo, **except for these three things**.
-Without them nothing can be recovered:
+```sh
+git clone <repo-url> kpsecret && cd kpsecret
+./install.sh --deps            # installs missing packages, links programs, configures shell + git
+```
 
-1. **The database file**, `~/.local/share/kpsecret/termux.kdbx`. It sits in Termux's private
-   home, so uninstalling Termux or clearing its data deletes it. After every change (a new
-   key, a map edit), copy it somewhere outside Termux. The file is encrypted, so it's safe to
-   keep wherever you already keep backups:
-   ```sh
-   termux-setup-storage                     # once; grants access to ~/storage/shared
-   cp ~/.local/share/kpsecret/termux.kdbx ~/storage/shared/Documents/
-   ```
-   Alternatively, attach it to an entry in your main KeePass vault, which is already backed up.
+Then open a new shell, put a database in place (section 3), and verify:
+
+```sh
+kpsecret ls                                  # prompts once, lists entries
+kpsecret-ssh --by-host -T git@github.com     # "Hi <user>! ..." (GitHub exits 1 here; normal)
+```
+
+## 2. Installing
+
+### Requirements
+
+- POSIX `sh`, plus the usual coreutils, `grep`, `sed` and `awk`
+- KeePassXC's `keepassxc-cli`, 2.7 or later
+- the OpenSSH client (`ssh`, `ssh-agent`, `ssh-add`, `ssh-keygen`), 8.4 or later
+- git 2.36 or later, for the git integration
+- optional: `mosh`, `rsync`
+
+### install.sh
+
+`./install.sh` is safe to re-run. It changes only what's missing and reports every change.
+
+| Step | What it does |
+|------|--------------|
+| dependencies | checks for the required commands. With `--deps`, installs them using `pkg` (Termux), `apt-get`, `dnf` or `pacman`, with `sudo` unless you're root. |
+| programs | symlinks `kpsecret`, `kpsecret-ssh` and `kpsecret-ssh-by-host` into `~/.local/bin` |
+| database dir | creates `${XDG_DATA_HOME:-~/.local/share}/kpsecret` (mode 700) |
+| shell | writes `~/.config/kpsecret/shell.sh` (PATH and aliases) and sources it from an existing `~/.bashrc`/`~/.zshrc` in a marked block. If fish is installed, writes `~/.config/fish/conf.d/kpsecret.fish`. |
+| git | writes `~/.config/git/kpsecret.inc` and adds `includeIf` entries for GitHub and GitLab SSH remotes (section 7) |
+
+| Option | Effect |
+|--------|--------|
+| `--deps` | install missing dependencies |
+| `--platform NAME` | override detection: `termux`, `apt`, `dnf`, `pacman` |
+| `--bin-dir DIR` | link the programs somewhere other than `~/.local/bin` |
+| `--git-host HOST` | configure git for HOST instead of the defaults (repeatable) |
+| `--no-git`, `--no-aliases` | leave git or the shell configuration alone |
+| `--hash-known-hosts` | add `HashKnownHosts yes` to `~/.ssh/config` |
+| `--dry-run` | show what would change, without changing anything |
+| `--uninstall` | remove everything install.sh added (never the database) |
+
+It never overwrites a file it didn't create. Generated files carry a marker comment. If a
+file of yours already exists at the same path, install.sh prints what it would have written
+so you can merge it by hand. Exit status: `0` done, `1` a problem was reported, `2`
+dependencies are missing.
+
+The aliases are `kssh`, `kscp`, `ksftp`, `krsync` and `kmosh`. Each is the plain tool routed
+through `kpsecret-ssh --by-host`.
+
+### Manual setup
+
+If you'd rather not run the script, these steps are equivalent:
+
+```sh
+ln -s "$PWD/bin/kpsecret" "$PWD/bin/kpsecret-ssh" "$PWD/bin/kpsecret-ssh-by-host" ~/.local/bin/
+mkdir -p ~/.local/share/kpsecret && chmod 700 ~/.local/share/kpsecret
+
+mkdir -p ~/.config/git
+printf '[core]\n   sshCommand = kpsecret-ssh --by-host\n[ssh]\n   variant = ssh\n' \
+   > ~/.config/git/kpsecret.inc
+git config --global --add 'includeIf.hasconfig:remote.*.url:git@github.com:*/**.path' \
+   ~/.config/git/kpsecret.inc                  # repeat for gitlab.com and other hosts
+```
+
+Then add the aliases to your shell's startup file. For bash/zsh:
+
+```sh
+alias kssh='kpsecret-ssh --by-host'
+alias kscp='scp -S kpsecret-ssh-by-host'
+alias ksftp='sftp -S kpsecret-ssh-by-host'
+alias krsync="rsync -e 'kpsecret-ssh --by-host'"
+alias kmosh="mosh --ssh='kpsecret-ssh --by-host'"
+```
+
+In fish, put the same lines in `~/.config/fish/conf.d/kpsecret.fish`, writing them as
+`alias kssh 'kpsecret-ssh --by-host'` (no `=`). An `alias` typed at the fish prompt lasts only
+for that session.
+
+## 3. The database: create, back up, restore
+
+The default location is `${XDG_DATA_HOME:-~/.local/share}/kpsecret/kpsecret.kdbx`. Set
+`KPSECRET_DB` to use another path.
+
+**Create** (only if you have no backup to restore):
+
+```sh
+DB=~/.local/share/kpsecret/kpsecret.kdbx
+keepassxc-cli db-create -p "$DB"                 # optionally: --set-key-file <path>
+keepassxc-cli mkdir "$DB" ssh
+keepassxc-cli add --notes '# pattern  entry  attachment' "$DB" ssh/hosts
+```
+
+Then add a key for each service (section 6). Use a dedicated database containing only what
+your command line needs, not your main password vault.
+
+**Back up.** You can rebuild everything else from this repo, **except for these three
+things**:
+
+1. **The database file.** Copy it somewhere off the machine after every change (a new key,
+   a map edit). It's encrypted, so wherever you keep backups is fine. Attaching it to an
+   entry in your main password vault works well. If the machine is a phone, remember that
+   uninstalling an app deletes its private data, so keep the backup outside that app.
 2. **The master password**, memorized or stored in your main vault.
 3. **The key file**, if you use one (`KPSECRET_KEYFILE`). Keep it **separate** from the
    database backup. Otherwise a single stolen backup contains both factors.
 
 The host map and every SSH key live inside the database, so they come back with it.
 
-## 2. Setup from scratch
-
-This assumes an empty Termux and a backed-up `termux.kdbx` (see 1). Run the code blocks in
-**bash** (type `bash` first if your shell is fish). Blocks marked *fish* are config file
-contents.
-
-### 2.1 Packages
+**Restore:**
 
 ```sh
-pkg update
-pkg install keepassxc openssh git mosh rsync     # runtime
-pkg install nodejs shellcheck                    # only to run the tests
-```
-
-### 2.2 Restore the database
-
-```sh
-termux-setup-storage                             # if the backup is in shared storage
 mkdir -p ~/.local/share/kpsecret
-cp ~/storage/shared/Documents/termux.kdbx ~/.local/share/kpsecret/
-chmod 600 ~/.local/share/kpsecret/termux.kdbx
-keepassxc-cli ls -R -f ~/.local/share/kpsecret/termux.kdbx    # prompts; lists entries
+cp /path/to/backup/kpsecret.kdbx ~/.local/share/kpsecret/
+chmod 600 ~/.local/share/kpsecret/kpsecret.kdbx
+kpsecret ls
 ```
 
-If you restored a key file too, keep it inside Termux (for example `~/.local/share/kpsecret/`)
-and put `export KPSECRET_KEYFILE=...` (bash) or `set -gx KPSECRET_KEYFILE ...` (fish) in your
-shell config.
-
-### 2.3 Get the code (bootstrap)
-
-The repo is private, so cloning it needs the GitHub key, and `kpsecret` isn't installed yet.
-Load the key by hand for this one clone:
-
-```sh
-DB=~/.local/share/kpsecret/termux.kdbx
-eval "$(ssh-agent -s -a "$PREFIX/tmp/bootstrap-agent.sock")"
-d=$(mktemp -d)
-keepassxc-cli attachment-export "$DB" ssh/github id_ed25519 "$d/id_ed25519" \
-   && chmod 600 "$d/id_ed25519" && ssh-add -t 300 "$d/id_ed25519"   # master pw, then key pw
-rm -rf "$d"
-mkdir -p ~/projects && git clone git@github.com:lcdcode/kpsecret.git ~/projects/kpsecret
-ssh-agent -k
-```
-
-The exported file is the key **still encrypted with its passphrase**, and it's deleted as soon
-as it's loaded. Don't shortcut this with `... --stdout | ssh-add -`: when `ssh-add` reads a key
-from stdin, it prompts for the passphrase **with echo on**, so the passphrase shows on screen.
-
-### 2.4 Install the programs
-
-```sh
-mkdir -p ~/.local/bin
-ln -sf ~/projects/kpsecret/bin/kpsecret ~/projects/kpsecret/bin/kpsecret-ssh \
-   ~/projects/kpsecret/bin/kpsecret-ssh-by-host ~/.local/bin/
-```
-
-The helpers find each other through the symlinks, so `kpsecret-askpass` doesn't need a link.
-Termux doesn't put `~/.local/bin` on `PATH` by default. In fish, run this once (it's
-persistent):
-
-```fish
-fish_add_path ~/.local/bin
-```
-
-### 2.5 Shell aliases
-
-*fish*, in `~/.config/fish/conf.d/kpsecret.fish`. Fish loads every file in `conf.d` at startup.
-An `alias` typed at the prompt lasts only for that session.
-
-```fish
-alias kssh 'kpsecret-ssh --by-host'
-alias kscp 'scp -S kpsecret-ssh-by-host'
-alias ksftp 'sftp -S kpsecret-ssh-by-host'
-alias krsync "rsync -e 'kpsecret-ssh --by-host'"
-alias kmosh "mosh --ssh='kpsecret-ssh --by-host'"
-```
-
-Open a new shell, or run `source ~/.config/fish/conf.d/kpsecret.fish`, then check with
-`type kssh`.
-
-### 2.6 git
-
-```sh
-git config --global user.name  "<name>"
-git config --global user.email "<email or GitHub noreply address>"
-git config --global init.defaultBranch main
-
-mkdir -p ~/.config/git
-printf '[core]\n   sshCommand = kpsecret-ssh --by-host\n[ssh]\n   variant = ssh\n' \
-   > ~/.config/git/kpsecret.inc
-git config --global --add 'includeIf.hasconfig:remote.*.url:git@github.com:*/**.path' \
-   ~/.config/git/kpsecret.inc
-git config --global --add 'includeIf.hasconfig:remote.*.url:git@gitlab.com:*/**.path' \
-   ~/.config/git/kpsecret.inc
-```
-
-Keep the single quotes around the `includeIf...` keys, because fish would try to expand the
-`*` as a glob. Running the `--add` lines twice adds duplicate entries. That's harmless, but
-check with `git config --global --get-regexp includeif`. Section 7 explains the setup.
-
-### 2.7 SSH client
-
-```sh
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-if ! grep -q '^HashKnownHosts' ~/.ssh/config 2>/dev/null; then
-   { printf 'HashKnownHosts yes\n\n'; cat ~/.ssh/config 2>/dev/null || true; } > ~/.ssh/config.new
-   mv ~/.ssh/config.new ~/.ssh/config
-fi
-chmod 600 ~/.ssh/config
-```
-
-`known_hosts` starts out empty, so the **first connection to each host trusts whatever host
-key it presents**. Compare the fingerprint ssh shows against one you get another way, for
-example from `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server's console.
-GitHub and GitLab publish theirs in their docs.
-
-### 2.8 Verify
-
-Each of these should prompt for the master password **once**:
-
-```sh
-kpsecret ls                                    # lists entries, including ssh/hosts
-kpsecret-ssh --by-host -T git@github.com       # "Hi <user>! ..." (GitHub exits 1 here; normal)
-kpsecret-ssh --by-host -T git@gitlab.com       # "Welcome to GitLab, @<user>!"
-cd ~/projects/kpsecret && git fetch            # works through the includeIf
-git config --show-origin core.sshCommand       # shows ~/.config/git/kpsecret.inc
-```
-
-## 3. Creating a new database
-
-This is only needed if you have no backup to restore.
-
-```sh
-DB=~/.local/share/kpsecret/termux.kdbx
-mkdir -p ~/.local/share/kpsecret
-keepassxc-cli db-create -p "$DB"                 # optionally: --set-key-file <path>
-keepassxc-cli mkdir "$DB" ssh
-keepassxc-cli add --notes '# pattern  entry  attachment' "$DB" ssh/hosts
-```
-
-Then add a key for each service (section 6) and back up the file (section 1). KeePassDX
-can open the database in place: in Android's file picker, Termux's home shows up as "Termux".
-Don't have it open in KeePassDX while `keepassxc-cli` writes to it, because one of the two
-edits can be lost.
+Any KDBX-compatible app (KeePassXC, KeePassDX and others) can open and edit the database.
+Don't have it open in a second program while `keepassxc-cli` writes to it, because one of the
+two edits can be lost.
 
 ## 4. Daily use
 
@@ -196,7 +164,7 @@ edits can be lost.
 kssh user@host                       # interactive login with the vault key
 kssh user@host 'uptime'              # remote command
 kscp file.txt user@host:/tmp/        # also ksftp, krsync, kmosh
-git push                             # GitHub/GitLab remotes go through the wrapper
+git push                             # GitHub/GitLab SSH remotes go through the wrapper
 
 token=$(kpsecret get web/github-token)            # Password attribute
 user=$(kpsecret get web/github-token UserName)    # any attribute
@@ -215,7 +183,8 @@ vault.
 | `ssh/hosts`    | Notes         | the host map                                 |
 | any other      | any attribute | secrets for `kpsecret get`                   |
 
-The host map has one rule per line. `#` starts a comment and blank lines are ignored:
+The host map lives inside the vault, so no file on disk records which key opens which
+server. It has one rule per line. `#` starts a comment and blank lines are ignored:
 
 ```
 # pattern            entry        attachment
@@ -239,25 +208,23 @@ Because only the vault knows which hosts have keys, **every `kpsecret-ssh --by-h
 prompts**, even for a host with no rule. In that case it says so and falls back to plain ssh
 with your normal agent.
 
-To replace the whole map from a file (the file must contain the full map; delete it afterwards):
+Edit the map in any KDBX app (it's the Notes field), or replace it from a file. The file must
+contain the full map; delete it afterwards:
 
 ```sh
-keepassxc-cli edit --notes "$(cat ~/hosts.tmp)" "$DB" ssh/hosts                     # bash
-keepassxc-cli edit --notes (cat ~/hosts.tmp | string collect) $DB ssh/hosts         # fish
+keepassxc-cli edit --notes "$(cat hosts.tmp)" "$DB" ssh/hosts                       # sh/bash
+keepassxc-cli edit --notes (cat hosts.tmp | string collect) $DB ssh/hosts           # fish
 ```
-
-Keep that file in `~/`, not in `~/storage/shared`, because other apps can read shared storage.
-For small changes, editing the Notes field in KeePassDX is easiest.
 
 ## 6. Adding a server
 
 ```sh
-DB=~/.local/share/kpsecret/termux.kdbx
+DB=~/.local/share/kpsecret/kpsecret.kdbx
 NAME=newsrv                          # entry becomes ssh/newsrv
 TARGET=admin@203.0.113.20
 
 d=$(mktemp -d)
-ssh-keygen -t ed25519 -C "$NAME-termux" -f "$d/id_ed25519"           # choose a passphrase
+ssh-keygen -t ed25519 -C "$NAME" -f "$d/id_ed25519"                   # choose a passphrase
 keepassxc-cli add -p "$DB" "ssh/$NAME"                                # Password = passphrase
 keepassxc-cli attachment-import "$DB" "ssh/$NAME" id_ed25519 "$d/id_ed25519"
 keepassxc-cli attachment-import "$DB" "ssh/$NAME" id_ed25519.pub "$d/id_ed25519.pub"
@@ -268,23 +235,40 @@ kpsecret-ssh --by-host "$TARGET" \
 rm -rf "$d"
 ```
 
-Then add a map rule (`203.0.113.20  ssh/newsrv  id_ed25519`) in KeePassDX, above any broader
-pattern. Check it with `kpsecret-ssh --by-host "$TARGET" true`, which should prompt once and
-exit 0. Finally, **back up the database** (section 1).
+Then add a map rule (`203.0.113.20  ssh/newsrv  id_ed25519`), above any broader pattern.
+Check it with `kpsecret-ssh --by-host "$TARGET" true`, which should prompt once and exit 0.
+Finally, **back up the database** (section 3).
 
-To reuse an existing key on another server, skip the key generation. Install the existing
-`.pub` on the new server and add a map rule pointing at the existing entry.
+- To reuse an existing key on another server, skip the key generation. Install the
+  existing `.pub` on the new server and add a map rule pointing at the existing entry.
+- For GitHub and GitLab, paste the `.pub` into the account's SSH key settings.
+- **Verify host keys on first connect.** The first connection to a new server trusts whatever
+  host key it presents. Compare the fingerprint ssh shows against one you get another way, for
+  example from `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server's console.
 
-For GitHub and GitLab, paste the `.pub` into the account's SSH key settings instead of using
-`ssh-copy-id`.
+**Loading a key without kpsecret** (for example while bootstrapping a new machine): export it
+to a private temp dir and add it from the file:
+
+```sh
+d=$(mktemp -d)
+keepassxc-cli attachment-export "$DB" ssh/github id_ed25519 "$d/k" && chmod 600 "$d/k" \
+   && ssh-add -t 300 "$d/k"
+rm -rf "$d"
+```
+
+The exported file is still encrypted with the key's passphrase. Avoid
+`keepassxc-cli ... --stdout | ssh-add -`: when `ssh-add` reads a key from stdin, it prompts for
+the passphrase **with echo on**.
 
 ## 7. git over SSH
 
 `core.sshCommand` applies to the whole repo, not to individual remotes, so a repo with both a
 GitHub and a GitLab remote relies on the host map to pick the right key. The `includeIf`
-blocks from 2.6 apply the wrapper only to repos with a GitHub or GitLab SSH remote. They also
-apply during `git clone`. SSH remotes on other hosts keep using plain ssh and never prompt.
-HTTPS remotes don't use ssh at all.
+entries apply the wrapper only to repos with a matching SSH remote, in both the
+`git@host:path` and `ssh://git@host/path` forms. They also apply during `git clone`. SSH
+remotes on other hosts keep using plain ssh and never prompt. HTTPS remotes don't use ssh at
+all. To add a host later, run `./install.sh --git-host <host>`, or repeat the
+`git config --global --add 'includeIf...'` line from 2.
 
 `ssh.variant = ssh` matters. Without it, git doesn't recognize the command name and first runs
 it with `-G` to check whether it's OpenSSH. The wrapper passes that probe straight to ssh
@@ -297,7 +281,7 @@ so it prompts twice, once per key. That's by design.
 
 - **mosh:** ssh is used only to start `mosh-server`, and the throwaway agent exits within
   seconds. After that the session runs on mosh's own key, so reconnects never prompt. A
-  long-lived session stays open whether or not you're at the phone.
+  long-lived session stays open whether or not you're at the keyboard.
 - **ProxyJump:** only the destination's key is loaded, so a jump host that needs a different key
   fails to authenticate.
 - **ControlMaster/ControlPersist:** a persisted master connection lets later sessions skip
@@ -307,10 +291,10 @@ so it prompts twice, once per key. That's by design.
 - **No terminal** (for example a background job): the prompt fails fast instead of hanging. For
   unattended use, `KPSECRET_PASSWORD_FD` reads the master password from a file descriptor,
   which means you have to store that password somewhere.
-- **What's still visible on disk:** shell history (`history delete --contains <host>` in fish),
-  `~/.ssh/config` `Host` blocks, and git remotes all show hostnames. `HashKnownHosts` hides
-  names in `known_hosts` only from a casual reader, since IPs and guessable names can be
-  brute-forced.
+- **What's still visible on disk:** shell history, `~/.ssh/config` `Host` blocks and git remotes
+  all show hostnames. `HashKnownHosts` (`./install.sh --hash-known-hosts`, then
+  `ssh-keygen -H` and delete `~/.ssh/known_hosts.old`) hides names in `known_hosts` only from a
+  casual reader, since IPs and guessable names can be brute-forced.
 
 ## 9. Handling secrets in your scripts
 
@@ -328,17 +312,18 @@ so it prompts twice, once per key. That's by design.
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| `Permission denied (publickey)` with **no** password prompt | The wrapper wasn't used. `git config --show-origin core.sshCommand` should name `kpsecret.inc`. If it prints nothing, redo 2.6. For plain ssh, use `kssh`. |
+| `Permission denied (publickey)` with **no** password prompt | The wrapper wasn't used. `git config --show-origin core.sshCommand` should name `kpsecret.inc`; if not, run `./install.sh` or add the host with `--git-host`. For plain ssh, use `kssh`. |
 | Two prompts on one `git push` | Either the remote has two URLs (by design, see 7), or `ssh.variant` is missing: `git config --show-origin ssh.variant`. |
 | `cannot read the host map (Notes of entry 'ssh/hosts')` | The entry is missing or renamed. Create it (section 3) or set `KPSECRET_SSH_MAP_ENTRY`. |
 | `ssh/hosts:<n>: expected 'pattern entry attachment'` | Line `n` of the map doesn't have exactly three fields. |
 | `no vault key matches this host; using plain ssh` | No rule matches. Compare `ssh -G <dest> \| grep -E '^host(name)? '` with the map. |
 | `no terminal for the password prompt` | It ran without a tty (cron, a background job). Run it from a terminal, or see `KPSECRET_PASSWORD_FD`. |
 | `ssh-add failed ... (wrong passphrase?)` | The entry's Password doesn't match the key's passphrase. Fix it with `keepassxc-cli edit -p "$DB" ssh/<name>`. |
+| `database not found` | Put the database at the default path (section 3) or set `KPSECRET_DB`. |
 | `path ... too long for Unix domain socket` | `$TMPDIR` is too long for the agent socket (a limit of about 108 bytes). Use a shorter `TMPDIR`. |
 | `ssh-agent`: `Couldn't prepare agent socket` | OpenSSH 10 puts sockets under `~/.ssh/agent/`: `mkdir -p ~/.ssh/agent && chmod 700 ~/.ssh ~/.ssh/agent`. The wrappers aren't affected. |
-| fish: `No matches for wildcard` | A `*` wasn't quoted, for example in the `includeIf` key. Wrap it in single quotes. |
-| `kpsecret: command not found` | `~/.local/bin` isn't on `PATH` (2.4), or the symlinks are missing. |
+| `kpsecret: command not found` | `~/.local/bin` isn't on `PATH` yet. Open a new shell after `install.sh`, or check `--bin-dir`. |
+| fish: `No matches for wildcard` | A `*` wasn't quoted, for example in an `includeIf` key. Wrap it in single quotes. |
 | GitHub `ssh -T` exits 1 | That's normal. GitHub offers no shell, so look for the "Hi" message instead. |
 
 ## 11. Reference
@@ -357,7 +342,7 @@ kpsecret-ssh-by-host <ssh args...>               same, for scp -S / sftp -S
 
 | Variable                 | Purpose                                                         |
 |--------------------------|-----------------------------------------------------------------|
-| `KPSECRET_DB`            | database path (default `~/.local/share/kpsecret/termux.kdbx`)   |
+| `KPSECRET_DB`            | database path (default `${XDG_DATA_HOME:-~/.local/share}/kpsecret/kpsecret.kdbx`) |
 | `KPSECRET_KEYFILE`       | key file for the database                                       |
 | `KPSECRET_PASSWORD_FD`   | read the master password from this fd (0-8) instead of `/dev/tty` |
 | `KPSECRET_SSH_MAP_ENTRY` | vault entry whose Notes hold the host map (default `ssh/hosts`) |
@@ -378,13 +363,17 @@ orphaned agent can't hold the caller's pipes open, and kills it when ssh exits.
 ## 12. Tests
 
 ```sh
-cd ~/projects/kpsecret
-npm install     # bats-core 1.13.0 (not in the Termux repo)
-npm test        # shellcheck + bats
+npm install     # bats-core 1.13.0
+npm test        # shellcheck + bats (needs shellcheck, keepassxc-cli and OpenSSH installed)
 ```
 
 The integration tests use real `keepassxc-cli`, `ssh-keygen` and `ssh-agent` against throwaway
-databases, with a fake `ssh` that records what it receives. One test wraps `keepassxc-cli`,
-`ssh-add` and `head` in shims that log their argv and environment, and fails if the master
-password, the key passphrase, or private key material shows up in either. A full run takes a
-few minutes on a phone, because each test unlocks real databases.
+databases, with a fake `ssh` that records what it receives. `install.sh` is tested against a
+sandbox `HOME`, with fake package managers. One test wraps `keepassxc-cli`, `ssh-add` and
+`head` in shims that log their argv and environment, and fails if the master password, the
+key passphrase, or private key material shows up in either. Each test unlocks real
+databases, so a full run takes a while on slow hardware.
+
+## 13. License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

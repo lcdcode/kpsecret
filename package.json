@@ -1,10 +1,11 @@
 {
   "name": "kpsecret",
-  "version": "0.1.0",
-  "description": "Read secrets and SSH keys from a KeePassXC database in shell scripts",
+  "version": "0.2.0",
+  "description": "Secrets and SSH keys from a KeePassXC database for scripts, ssh and git, with a master-password prompt on every use",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "scripts": {
-    "lint": "shellcheck -s sh bin/kpsecret bin/kpsecret-askpass bin/kpsecret-ssh bin/kpsecret-ssh-by-host",
+    "lint": "shellcheck -s sh install.sh bin/kpsecret bin/kpsecret-askpass bin/kpsecret-ssh bin/kpsecret-ssh-by-host",
     "test": "npm run lint && bats test/"
   },
   "devDependencies": {

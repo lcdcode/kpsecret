@@ -189,3 +189,17 @@ setup() {
    [ "$status" -eq 64 ]
    [[ "$output" != *"no terminal"* ]]
 }
+
+@test "the default database is \$XDG_DATA_HOME/kpsecret/kpsecret.kdbx" {
+   unset KPSECRET_DB
+   export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
+   mkdir -p "$XDG_DATA_HOME/kpsecret"
+   cp "$MAIN_DB" "$XDG_DATA_HOME/kpsecret/kpsecret.kdbx"
+   run kps get web/token
+   [ "$status" -eq 0 ]
+   [ "$output" = "$TOKEN" ]
+   rm "$XDG_DATA_HOME/kpsecret/kpsecret.kdbx"
+   run kps get web/token
+   [ "$status" -eq 1 ]
+   [[ "$output" == *"database not found: $XDG_DATA_HOME/kpsecret/kpsecret.kdbx"* ]]
+}
