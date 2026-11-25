@@ -34,7 +34,7 @@ Contents:
 ## 1. Quick start
 
 ```sh
-git clone <repo-url> kpsecret && cd kpsecret
+git clone https://github.com/lcdcode/kpsecret && cd kpsecret
 ./install.sh --deps            # installs missing packages, links programs, configures shell + git
 ```
 
