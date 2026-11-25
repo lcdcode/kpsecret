@@ -7,6 +7,14 @@ readonly TOKEN='t0ken with spaces'
 readonly DECRYPT_MS=100
 readonly HANG_TIMEOUT_S=30
 readonly PW_FD=5
+readonly VAULT_HOST_MAP='# pattern      entry       attachment
+
+github.test    ssh/enc     id_ed25519
+  gitlab.test  ssh/plain   id_ed25519
+special.lab.test  ssh/enc  id_ed25519
+*.LAB.test     ssh/plain   id_ed25519
+10.9.8.*       ssh/enc     id_ed25519
+myalias        ssh/plain   id_ed25519'
 
 setup_file() {
    export FIX="$BATS_FILE_TMPDIR"
@@ -37,6 +45,8 @@ setup_file() {
    main_kp attachment-import ssh/badpass id_ed25519 "$FIX/enc_key"
    main_kp attachment-import ssh/plain id_ed25519 "$FIX/plain_key"
    main_add_entry -dash 'dash value'
+   printf '%s\n' "$MASTER_PW" \
+      | keepassxc-cli add -q --notes "$VAULT_HOST_MAP" -- "$MAIN_DB" ssh/hosts
 
    printf '%s\n%s\n' "$KEYED_PW" "$KEYED_PW" \
       | keepassxc-cli db-create -q -p --set-key-file "$KEY_FILE" -t "$DECRYPT_MS" "$KEYED_DB"

@@ -4,7 +4,7 @@
   "description": "Read secrets and SSH keys from a KeePassXC database in shell scripts",
   "private": true,
   "scripts": {
-    "lint": "shellcheck -s sh bin/kpsecret bin/kpsecret-askpass bin/kpsecret-ssh",
+    "lint": "shellcheck -s sh bin/kpsecret bin/kpsecret-askpass bin/kpsecret-ssh bin/kpsecret-ssh-by-host",
     "test": "npm run lint && bats test/"
   },
   "devDependencies": {

@@ -164,3 +164,28 @@ setup() {
    refute_in_file "$KEY_PASSPHRASE" "$log"
    refute_in_file 'PRIVATE KEY' "$log"
 }
+
+@test "ssh-add-for-host exits 3 without touching the agent when no rule matches" {
+   run kps ssh-add-for-host nomatch.example nomatch.example
+   [ "$status" -eq 3 ]
+   run ssh-add -l
+   [[ "$output" == *"no identities"* ]]
+   assert_no_temp_leftovers
+}
+
+@test "ssh-add-for-host loads the mapped key" {
+   run timeout "$HANG_TIMEOUT_S" "$KPSECRET" ssh-add-for-host 10.9.8.1 '' 60 5<"$MASTER_PW_FILE"
+   [ "$status" -eq 0 ]
+   run ssh-add -l
+   [[ "$output" == *"$(fingerprint_of "$FIX/enc_key")"* ]]
+}
+
+@test "argument errors are reported before the password prompt" {
+   unset KPSECRET_PASSWORD_FD
+   run "$KPSECRET" ssh-add-for-host only-one-arg </dev/null
+   [ "$status" -eq 64 ]
+   [[ "$output" != *"no terminal"* ]]
+   run "$KPSECRET" ssh-add ssh/enc id_ed25519 5m </dev/null
+   [ "$status" -eq 64 ]
+   [[ "$output" != *"no terminal"* ]]
+}
