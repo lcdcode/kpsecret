@@ -8,6 +8,9 @@ disk unencrypted.
 kpsecret is plain POSIX `sh` and runs on Linux and on Android under Termux. `install.sh`
 detects the platform and uses its package manager.
 
+Git integration: `git@github.com` and `git@gitlab.com` are supported (if you have ssh keys installed
+in those platforms) - other hosts or your own servers can be added per the instructions below.
+
 | Program                 | Purpose                                                          |
 |-------------------------|------------------------------------------------------------------|
 | `kpsecret`              | read an attribute, load an SSH key into an agent, list entries   |
