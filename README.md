@@ -41,6 +41,8 @@ git clone https://github.com/lcdcode/kpsecret && cd kpsecret
 ./install.sh --deps            # installs missing packages, links programs, configures shell + git
 ```
 
+On Termux, enable the x11 package repository first (see [Requirements](#requirements)).
+
 Then open a new shell, put a database in place (section 3), and verify:
 
 ```sh
@@ -57,6 +59,18 @@ kpsecret-ssh --by-host -T git@github.com     # "Hi <user>! ..." (GitHub exits 1 
 - the OpenSSH client (`ssh`, `ssh-agent`, `ssh-add`, `ssh-keygen`), 8.4 or later
 - git 2.36 or later, for the git integration
 - optional: `mosh`, `rsync`
+
+**Termux:** the `keepassxc` package is in Termux's x11 repository, which isn't enabled on a
+fresh install. Without it, `pkg install keepassxc` (and `install.sh --deps`) fails with
+`Unable to locate package keepassxc`. Enable it once, then refresh the package lists:
+
+```sh
+pkg install x11-repo
+pkg update
+```
+
+The x11 repository holds graphical programs and libraries. kpsecret uses only the command-line
+`keepassxc-cli`, but the package also pulls in Qt and some X11 libraries.
 
 ### install.sh
 
@@ -322,6 +336,7 @@ so it prompts twice, once per key. That's by design.
 | `no vault key matches this host; using plain ssh` | No rule matches. Compare `ssh -G <dest> \| grep -E '^host(name)? '` with the map. |
 | `no terminal for the password prompt` | It ran without a tty (cron, a background job). Run it from a terminal, or see `KPSECRET_PASSWORD_FD`. |
 | `ssh-add failed ... (wrong passphrase?)` | The entry's Password doesn't match the key's passphrase. Fix it with `keepassxc-cli edit -p "$DB" ssh/<name>`. |
+| `Unable to locate package keepassxc` (Termux) | Enable the x11 repository: `pkg install x11-repo && pkg update` (see [Requirements](#requirements)). |
 | `database not found` | Put the database at the default path (section 3) or set `KPSECRET_DB`. |
 | `path ... too long for Unix domain socket` | `$TMPDIR` is too long for the agent socket (a limit of about 108 bytes). Use a shorter `TMPDIR`. |
 | `ssh-agent`: `Couldn't prepare agent socket` | OpenSSH 10 puts sockets under `~/.ssh/agent/`: `mkdir -p ~/.ssh/agent && chmod 700 ~/.ssh ~/.ssh/agent`. The wrappers aren't affected. |
