@@ -146,8 +146,49 @@ keepassxc-cli mkdir "$DB" ssh
 keepassxc-cli add --notes '# pattern  entry  attachment' "$DB" ssh/hosts
 ```
 
-Then add a key for each service (section 6). Use a dedicated database containing only what
-your command line needs, not your main password vault.
+`db-create` calls the master password "optional". Set one anyway: kpsecret refuses an empty
+master password. Use a dedicated database containing only what your command line needs, not
+your main password vault.
+
+**Your first SSH key, step by step.** This example sets up a key for GitHub. Every
+`keepassxc-cli` command first asks for the master password (`Enter password to unlock ...`).
+
+```sh
+DB=~/.local/share/kpsecret/kpsecret.kdbx
+
+# 1. Create a key pair in a private temp dir. Choose a passphrase when ssh-keygen asks.
+d=$(mktemp -d)
+ssh-keygen -t ed25519 -C github -f "$d/id_ed25519"
+KEY=$d/id_ed25519                # to store a key you already have: KEY=~/.ssh/id_ed25519
+
+# 2. Create an entry for it. At "Enter password for new entry:" type the key's passphrase
+#    (press Enter if the key has none). kpsecret hands it to ssh-add for you later.
+keepassxc-cli add -p "$DB" ssh/github
+
+# 3. Attach the private key, and the public key so you can find it again later.
+keepassxc-cli attachment-import "$DB" ssh/github id_ed25519 "$KEY"
+keepassxc-cli attachment-import "$DB" ssh/github id_ed25519.pub "$KEY.pub"
+
+# 4. Tell kpsecret which host uses this key. This replaces the whole host map; once you
+#    have several rules, edit it as described in section 5.
+keepassxc-cli edit --notes 'github.com  ssh/github  id_ed25519' "$DB" ssh/hosts
+
+# 5. Check: the entry should list both attachments.
+keepassxc-cli show --show-attachments "$DB" ssh/github
+
+# 6. Give the public key to the service. On GitHub: Settings > SSH and GPG keys > New SSH key.
+cat "$KEY.pub"
+
+# 7. Test it. Expect one prompt, then "Hi <user>! ..."
+kpsecret-ssh --by-host -T git@github.com
+
+# 8. The key now lives in the database. Remove the temp copy:
+rm -rf "$d"
+```
+
+If you stored an existing key from `~/.ssh` in step 1, delete it from there yourself once
+step 7 works, and keep a backup of it until then. Repeat steps 1-7 for each further service
+or server (section 6 has the short version), then **back up the database** (below).
 
 **Back up.** You can rebuild everything else from this repo, **except for these three
 things**:
