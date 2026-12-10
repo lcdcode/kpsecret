@@ -225,3 +225,11 @@ agent_has_exited() {
    assert_probe_saw_key "$FIX/plain_key"
    [[ "$output" == *"args: -oPort 2222 -s -- gitlab.test sftp"* ]]
 }
+
+@test "a restrictive caller umask (0177, as ssh-copy-id sets) still works and cleans up" {
+   run sh -c 'umask 0177; exec "$@"' sh timeout "$HANG_TIMEOUT_S" "$KPSECRET_SSH" \
+      ssh/enc id_ed25519 host true </dev/null 5<"$MASTER_PW_FILE"
+   [ "$status" -eq 0 ]
+   assert_probe_saw_key "$FIX/enc_key"
+   assert_no_temp_leftovers
+}
